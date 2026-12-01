@@ -287,18 +287,41 @@ const VECTOR_MAX = 4096; // and the most it is ever drawn at
 // A logo or image file as something to draw from: { img, vector }. For an SVG,
 // img is its visible part already drawn (margins trimmed) and vector is what
 // sharpenVectors needs to draw it again; for anything else vector is null.
+// An SVG file's text as { img, vector } (its empty margins cut off), or null.
+async function vectorPicture(text) {
+  const vec = readSvg(text);
+  if (!vec) return null;
+  const whole = { x: 0, y: 0, w: 1, h: 1 };
+  const full = await rasterVector(vec, whole, VECTOR_START);
+  const box = alphaBox(full);
+  const crop = box ? { x: box.x / full.width, y: box.y / full.height, w: box.w / full.width, h: box.h / full.height } : whole;
+  const img = box ? await rasterVector(vec, crop, VECTOR_START) : full;
+  return { img, vector: { ...vec, crop } };
+}
+
+// A logo from the library as { img, vector }. Where the server has the
+// brand's vector (logo-svg, owner 2026-12-01: "an svg would never get
+// pixelated since its vector") the logo is kept as a vector and drawn at
+// whatever size it is shown; otherwise it is the PNG.
+async function loadLibraryLogo(apiBase, symbol) {
+  try {
+    const res = await fetch(`${apiBase}/api/cover-generator/logo-svg/${encodeURIComponent(symbol)}`);
+    if (res.ok) {
+      const made = await vectorPicture(await res.text());
+      if (made) return made;
+    }
+  } catch (e) {
+    // no vector, or it could not be drawn: the PNG below
+  }
+  const img = await loadImage(corsUrl(`${apiBase}/api/cover-generator/logo-preview/${encodeURIComponent(symbol)}`));
+  return { img, vector: null };
+}
+
 async function loadLogoFile(file) {
   if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
     try {
-      const vec = readSvg(await file.text());
-      if (vec) {
-        const whole = { x: 0, y: 0, w: 1, h: 1 };
-        const full = await rasterVector(vec, whole, VECTOR_START);
-        const box = alphaBox(full);
-        const crop = box ? { x: box.x / full.width, y: box.y / full.height, w: box.w / full.width, h: box.h / full.height } : whole;
-        const img = box ? await rasterVector(vec, crop, VECTOR_START) : full;
-        return { img, vector: { ...vec, crop } };
-      }
+      const made = await vectorPicture(await file.text());
+      if (made) return made;
     } catch (e) {
       // fall through: treat it like any other image
     }
@@ -391,9 +414,12 @@ function monoEmblem(source) {
 // A drawing (st.graphic) can take a gradient in place of its one colour
 // (st.grad, see gradients.js): the gradient is laid across the drawing's box
 // and shows only where the drawing is.
+// st.fit (a number of pixels, or nothing): the picture is handed to the
+// cover made smaller, its longer side about that long (see fitPictures).
 const paintItem = (st) => {
   const base = st.tint === 'original' ? st.source : st.mono || st.source;
   const pic = st.tint === 'original' ? adjustedPicture(base, st.adjust) : base;
+  let out;
   if (st.graphic && isGrad(st.grad)) {
     const c = document.createElement('canvas');
     c.width = base.width;
@@ -402,10 +428,50 @@ const paintItem = (st) => {
     g.drawImage(pic, 0, 0, c.width, c.height);
     g.globalCompositeOperation = 'source-in';
     paintGrad(g, st.grad, 0, 0, c.width, c.height);
-    return c;
-  }
-  return tintedCanvas(pic, st.tint, st.tintColor, base.width, base.height);
+    out = c;
+  } else out = tintedCanvas(pic, st.tint, st.tintColor, base.width, base.height);
+  return st.fit ? shrinkSmoothly(out, st.fit) : out;
 };
+
+// Pictures shrunk in one go come out with jagged, stepped edges (owner
+// 2026-12-01: "THE LOGOS SEEM TO BE PIXELATED"): the browser takes only some
+// of the pixels of a large picture when it draws it much smaller. A logo
+// file is about 1400 to 2400 pixels across and is often shown 200 to 400
+// wide, so each picture is handed to the cover already made small, close to
+// the size it is shown, by halving it step by step, which keeps the edges
+// smooth. longSide: the length wanted for the longer side.
+function shrinkSmoothly(src, longSide) {
+  const w0 = src.width;
+  const h0 = src.height;
+  const k = Math.min(1, longSide / Math.max(w0, h0));
+  if (!(k < 1) || !w0 || !h0) return src;
+  const tw = Math.max(1, Math.round(w0 * k));
+  const th = Math.max(1, Math.round(h0 * k));
+  let cur = src;
+  let w = w0;
+  let h = h0;
+  while (w / 2 >= tw * 1.0001 && h / 2 >= th * 1.0001) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w / 2));
+    c.height = Math.max(1, Math.round(h / 2));
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, 0, 0, c.width, c.height);
+    cur = c;
+    w = c.width;
+    h = c.height;
+  }
+  if (w === tw && h === th) return cur;
+  const out = document.createElement('canvas');
+  out.width = tw;
+  out.height = th;
+  const g = out.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(cur, 0, 0, tw, th);
+  return out;
+}
 
 // Redraw a guest frame after any of its settings change.
 function repaintPhoto(o) {
@@ -1256,7 +1322,7 @@ export default function CoverStudio({
         if (st && o.studio) {
           const was = o.studio;
           o.studio = snapStudio(st);
-          if (st.kind === 'logo' && (was.tint !== st.tint || was.tintColor !== st.tintColor || was.source !== st.source || adjustKey(was.adjust) !== adjustKey(st.adjust) || gradKey(was.grad) !== gradKey(st.grad))) {
+          if (st.kind === 'logo' && (was.tint !== st.tint || was.tintColor !== st.tintColor || was.source !== st.source || adjustKey(was.adjust) !== adjustKey(st.adjust) || gradKey(was.grad) !== gradKey(st.grad) || was.fit !== st.fit)) {
             const el = paintItem(o.studio);
             o.setElement(el);
             o.set({ width: el.width, height: el.height });
@@ -1970,8 +2036,8 @@ export default function CoverStudio({
       if (addingLogo) return;
       setAddingLogo(entry.symbol);
       try {
-        const img = await loadImage(corsUrl(`${apiBase}/api/cover-generator/logo-preview/${encodeURIComponent(entry.symbol)}`));
-        addLogoFromImage(img, { ...entry, slot: logoMode === 'ecosystem' ? 'ecosystem' : undefined });
+        const { img, vector } = await loadLibraryLogo(apiBase, entry.symbol);
+        addLogoFromImage(img, { ...entry, vector: vector || undefined, slot: logoMode === 'ecosystem' ? 'ecosystem' : undefined });
       } catch (e) {
         toast.error(`No logo file found for ${entry.name || entry.symbol}. Upload it in the logo manager first.`);
       } finally {
@@ -2925,6 +2991,7 @@ export default function CoverStudio({
     st.source = next;
     st.vector = { ...vec, crop: whole };
     st.mono = undefined;
+    st.fit = undefined;
     const el = paintItem(st);
     o.setElement(el);
     const k = shownW / el.width;
@@ -3937,34 +4004,61 @@ export default function CoverStudio({
     bump();
   };
 
-  // Keep SVG pictures sharp. After any change, each one that is now shown
-  // larger than the pixels it was drawn at is drawn again from its file, at
-  // twice the size it is shown (the cover's own pixels are what is exported).
-  // The item keeps its exact place and size; nothing is added to the history.
+  // Keep pictures sharp and smooth. After any change (and after Undo, Redo
+  // and a click away), every logo, picture and drawing on the cover is drawn
+  // close to the size it is shown:
+  //   - an SVG (or a drawing) shown larger than the pixels it was drawn at is
+  //     drawn again from its file, at twice the size it is shown;
+  //   - any picture whose pixels are much larger than it is shown is handed
+  //     to the cover made smaller, step by step (studio.fit, shrinkSmoothly),
+  //     about 1.3 times the size it is shown, so its edges stay smooth instead
+  //     of stepped; made larger again later, it is redone from its full source.
+  // The item keeps its exact place and size; nothing is added to the history
+  // (a history step keeps its own fit and scale together).
+  const FIT_OVER = 1.3; // pixels kept per pixel shown
   const sharpenVectors = async () => {
     const c = fabricRef.current;
     if (!c) return;
     const busy = sharpeningRef.current;
-    const due = c.getObjects().filter((o) => o.studio && o.studio.kind === 'logo' && o.studio.vector && !o.group && !busy.has(o));
+    const due = c.getObjects().filter((o) => o.studio && o.studio.kind === 'logo' && o.studio.source && !o.group && !busy.has(o));
+    const dragging = (o) => c._currentTransform && c._currentTransform.target === o;
     await Promise.all(
       due.map(async (o) => {
         const st = o.studio;
         const from = st.source;
         const shown = Math.max(o.getScaledWidth(), o.getScaledHeight());
-        const have = Math.max(from.width, from.height);
-        const want = Math.min(VECTOR_MAX, Math.ceil(shown * 2));
-        if (shown * 1.25 <= have || want <= have) return;
+        if (!(shown > 0)) return;
         busy.add(o);
         try {
-          let next = await rasterVector(st.vector, st.vector.crop, want);
-          if (st.solid) next = solidCanvas(next);
+          let source = from;
+          // an SVG (or a drawing) is drawn again from its file at about the
+          // size it is shown, whether it has been made larger or smaller
+          if (st.vector) {
+            const have = Math.max(from.width, from.height);
+            const want = Math.min(VECTOR_MAX, Math.max(64, Math.ceil(shown * 1.5)));
+            if ((shown * 1.2 > have && want > have) || have > shown * 2.5) {
+              source = await rasterVector(st.vector, st.vector.crop, want);
+              if (st.solid) source = solidCanvas(source);
+            }
+          }
           // only if nothing else changed the picture or the item meanwhile
-          if (!c.getObjects().includes(o) || o.studio !== st || st.source !== from || o.group) return;
-          if (c._currentTransform && c._currentTransform.target === o) return; // being dragged right now: the next change tries again
+          if (!c.getObjects().includes(o) || o.studio !== st || st.source !== from || o.group || dragging(o)) return;
+          const srcLong = Math.max(source.width, source.height);
+          const want = Math.max(48, Math.round(shown * FIT_OVER));
+          // (a vector was just drawn at the right size: nothing to shrink)
+          const fit = !st.vector && want < srcLong * 0.85 ? want : undefined; // nothing to gain close to full size
+          const nowLong = Math.max(o.width, o.height);
+          const target = fit || srcLong;
+          // redo only when the source is new, or the pixels are well off what is wanted
+          if (source === from && (nowLong >= target * 0.8 && nowLong <= target * 1.6)) return;
+          if (source === from && st.fit === fit) return;
           const wasW = o.getScaledWidth();
           const wasH = o.getScaledHeight();
-          st.source = next;
-          st.mono = undefined;
+          if (source !== from) {
+            st.source = source;
+            st.mono = undefined;
+          }
+          st.fit = fit;
           const el = paintItem(st);
           o.setElement(el);
           o.set({ width: el.width, height: el.height, scaleX: (wasW / el.width) * Math.sign(o.scaleX || 1), scaleY: (wasH / el.height) * Math.sign(o.scaleY || 1) });
@@ -3995,7 +4089,7 @@ export default function CoverStudio({
     const topEdge = o.top - oldH / 2;
     const solid = !!meta.symbol && !meta.vector; // from the library: fully solid (solidLogo.js)
     const source = meta.vector ? img : solid ? solidCanvas(prepareLogo(img)) : prepareLogo(img);
-    Object.assign(st, { source, solid: solid || undefined, vector: meta.vector || undefined, vectorOrig: undefined, sourceOrig: undefined, mono: undefined, name: meta.name || meta.symbol || 'Logo', symbol: meta.symbol || '', placeholder: false, tint: 'original', colors: extractLogoColors(source) });
+    Object.assign(st, { source, fit: undefined, solid: solid || undefined, vector: meta.vector || undefined, vectorOrig: undefined, sourceOrig: undefined, mono: undefined, name: meta.name || meta.symbol || 'Logo', symbol: meta.symbol || '', placeholder: false, tint: 'original', colors: extractLogoColors(source) });
     const el = paintItem(st);
     o.setElement(el);
     const sc = Math.min(box.w / el.width, box.h / el.height);
@@ -4016,8 +4110,8 @@ export default function CoverStudio({
     if (!c || !target || !target.studio || target.studio.kind !== 'logo' || addingLogo) return;
     setAddingLogo(`swap:${entry.symbol}`);
     try {
-      const img = await loadImage(corsUrl(`${apiBase}/api/cover-generator/logo-preview/${encodeURIComponent(entry.symbol)}`));
-      if (c.getObjects().includes(target)) replaceLogo(target, img, entry);
+      const { img, vector } = await loadLibraryLogo(apiBase, entry.symbol);
+      if (c.getObjects().includes(target)) replaceLogo(target, img, { ...entry, vector: vector || undefined });
     } catch (e) {
       toast.error(`No logo file found for ${entry.name || entry.symbol}. Upload it in the logo manager first.`);
     } finally {
@@ -4083,6 +4177,7 @@ export default function CoverStudio({
       o.studio.vectorOrig = undefined;
     }
     o.studio.source = source;
+    o.studio.fit = undefined; // sized again by fitPictures once this lands
     o.studio.sourceOrig = orig || undefined;
     o.studio.mono = undefined; // a one-colour version made from the old picture no longer fits
     o.studio.colors = extractLogoColors(source);
