@@ -1099,6 +1099,29 @@ export default function CoverStudio({
   const [aiStyle, setAiStyle] = useState('');
   const [aiSpace, setAiSpace] = useState('center');
   const [aiUseColors, setAiUseColors] = useState(true); // owner 2026-11-16: on unless they untick it
+  // Keywords or a short description for the backdrop (owner 2026-12-01: "use
+  // key words for the generation of the background for any style selected ...
+  // either key words or a prompt"). Sent as customPrompt; the server builds it
+  // into the backdrop brief as what is shown, in the style's own look, still
+  // with no text or logos and with the clear space kept. Kept in this browser
+  // between visits (a convenience only).
+  const [aiPrompt, setAiPrompt] = useState(() => {
+    try {
+      return localStorage.getItem('cg_studio_backdrop_prompt') || '';
+    } catch (e) {
+      return '';
+    }
+  });
+  const AI_PROMPT_MAX = 600;
+  const changeAiPrompt = (v) => {
+    const next = String(v || '').slice(0, AI_PROMPT_MAX);
+    setAiPrompt(next);
+    try {
+      localStorage.setItem('cg_studio_backdrop_prompt', next);
+    } catch (e) {
+      /* storage unavailable */
+    }
+  };
   const [aiBusy, setAiBusy] = useState(false);
   const [recentBackdrops, setRecentBackdrops] = useState(() => {
     try {
@@ -5098,6 +5121,7 @@ export default function CoverStudio({
         network: '',
         styleId: aiStyle,
         copySpace: aiSpace,
+        ...(aiPrompt.trim() ? { customPrompt: aiPrompt.trim() } : {}),
         skipWatermark: true, // the Studio adds the watermark itself, on top of the logos
         ...(aiUseColors ? { bgColor: pal.base, elementColor: pal.a1, accentLightColor: pal.a2, lightingColor: pal.a1 } : {}),
       };
@@ -6206,7 +6230,7 @@ export default function CoverStudio({
             {bgTab === 'ai' && (
               <>
                 <Hint>
-                  Generate a backdrop from any existing style with no logo in it, composed with clear space for your logo and headline.
+                  Generate a backdrop from any existing style with no logo in it, composed with clear space for your logo and headline. Add keywords or a description to say what it should show.
                 </Hint>
                 <FieldLabel>Style</FieldLabel>
                 {pickedStyle && (
@@ -6289,6 +6313,25 @@ export default function CoverStudio({
                     </SegBtn>
                   ))}
                 </Seg>
+                <FieldLabel>Keywords or a description (optional)</FieldLabel>
+                <TextArea
+                  rows={3}
+                  value={aiPrompt}
+                  maxLength={AI_PROMPT_MAX}
+                  placeholder="For example: mountains, northern lights, calm. Or: a city skyline at dusk seen from above."
+                  onChange={(e) => changeAiPrompt(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
+                />
+                <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
+                  <Muted style={{ margin: 0 }}>
+                    Decides what the backdrop shows; the style you picked decides how it looks. It never adds text or logos, and the clear space stays.
+                  </Muted>
+                  {aiPrompt && (
+                    <Ghost onClick={() => changeAiPrompt('')} style={{ flex: '0 0 auto' }}>
+                      Clear
+                    </Ghost>
+                  )}
+                </Row>
                 <Check>
                   <input type="checkbox" checked={aiUseColors} onChange={(e) => setAiUseColors(e.target.checked)} />
                   Use my colours below instead of the style defaults
