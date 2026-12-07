@@ -1138,6 +1138,7 @@ export default function CoverStudio({
   const [isOwner, setIsOwner] = useState(false); // the owner account manages the shared backgrounds
   const [sharedBackdrops, setSharedBackdrops] = useState([]);
   const [sharedRemove, setSharedRemove] = useState(''); // id of the shared background whose Remove was pressed once
+  const [recentDelete, setRecentDelete] = useState(''); // address of the recent backdrop whose Delete was pressed once
   const dropKeyRef = useRef('');
   // Watermark on or off is the owner's call on every cover, so the choice is
   // remembered between visits (this browser only).
@@ -5194,6 +5195,51 @@ export default function CoverStudio({
     });
   };
 
+  // The "Recent backdrops" tiles (AI backdrop tab and Image tab show the same
+  // list). Each has Delete (owner 2026-12-07), pressed twice: the first press
+  // asks, the second takes it off the list in this browser. The image itself
+  // is not touched; for the owner, a copy in "Genfinity backgrounds" stays
+  // until it is removed there.
+  const recentGrid = () => (
+    <RecentGrid>
+      {recentBackdrops.map((u) => (
+        <SharedTile key={u}>
+          <RecentTile onClick={() => applyImageUrl(u, 'AI backdrop')}>
+            <Thumb $ratio={50}>
+              <img src={u} alt="" loading="lazy" onError={() => forgetBackdrop(u)} />
+            </Thumb>
+          </RecentTile>
+          {recentDelete === u ? (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                forgetBackdrop(u);
+                setRecentDelete('');
+              }}
+              data-recent-confirm="1"
+            >
+              Yes, delete
+            </button>
+          ) : (
+            <button type="button" onClick={() => setRecentDelete(u)}>Delete</button>
+          )}
+        </SharedTile>
+      ))}
+    </RecentGrid>
+  );
+
+  // A click anywhere but on "Yes, delete" puts the tile back to Delete
+  // (Safari does not focus a clicked button, so a blur would never come).
+  useEffect(() => {
+    if (!recentDelete) return undefined;
+    const away = (e) => {
+      if (!(e.target && e.target.closest && e.target.closest('[data-recent-confirm]'))) setRecentDelete('');
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [recentDelete]);
+
   const applyImageUrl = async (url, label) => {
     try {
       const img = await loadImage(corsUrl(url));
@@ -6433,15 +6479,7 @@ export default function CoverStudio({
                 {recentBackdrops.length > 0 && (
                   <>
                     <FieldLabel>Recent backdrops</FieldLabel>
-                    <RecentGrid>
-                      {recentBackdrops.map((u) => (
-                        <RecentTile key={u} onClick={() => applyImageUrl(u, 'AI backdrop')}>
-                          <Thumb $ratio={50}>
-                            <img src={u} alt="" loading="lazy" onError={() => forgetBackdrop(u)} />
-                          </Thumb>
-                        </RecentTile>
-                      ))}
-                    </RecentGrid>
+                    {recentGrid()}
                   </>
                 )}
               </>
@@ -6491,15 +6529,8 @@ export default function CoverStudio({
                 {recentBackdrops.length > 0 && (
                   <>
                     <FieldLabel>{isOwner ? 'Your recent backdrops (this browser)' : 'Recent backdrops'}</FieldLabel>
-                    <RecentGrid>
-                      {recentBackdrops.map((u) => (
-                        <RecentTile key={u} onClick={() => applyImageUrl(u, 'AI backdrop')}>
-                          <Thumb $ratio={50}>
-                            <img src={u} alt="" loading="lazy" onError={() => forgetBackdrop(u)} />
-                          </Thumb>
-                        </RecentTile>
-                      ))}
-                    </RecentGrid>
+                    {isOwner && <Hint>Delete takes a backdrop off this list only. A copy in Genfinity backgrounds above stays until you remove it there.</Hint>}
+                    {recentGrid()}
                   </>
                 )}
               </>
