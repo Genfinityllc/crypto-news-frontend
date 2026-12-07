@@ -629,6 +629,21 @@ export const INTERVIEW_LAYOUTS = [
       { t: 'brought', anchor: 'center', x: 618, cy: 925 },
     ],
   },
+  {
+    id: 'title',
+    name: 'Title only, no guests',
+    note: 'A centred title and subtitle with the ecosystem logo top left. No guest or host photos.',
+    // Owner 2026-12-07: no guest or host pictures; the title centred, a
+    // subtitle, "Brought to you by" Genfinity, an ecosystem logo top left.
+    // Guests carried from the layout before wait in the carry and return
+    // with the next layout that has room for them.
+    items: [
+      { t: 'logo', slot: 'ecosystem', x: 90, y: 80, w: 330, h: 90, caption: true },
+      { t: 'text', role: 'headline', text: HEAD, x: 160, y: 318, w: 1600, size: 176, weight: 800, align: 'center' },
+      { t: 'text', role: 'subhead', text: 'A supporting line that adds context', x: 160, y: 690, w: 1600, size: 58, weight: 400, align: 'center' },
+      { t: 'brought', anchor: 'center', x: 960, cy: 955 },
+    ],
+  },
   // Two full templates in the look of the owner's reference designs were
   // built and shown on 2026-11-24 and turned down ("I dont want these to be
   // full templates ... I just want their elements to be selectable and the
