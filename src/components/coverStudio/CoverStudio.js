@@ -14,6 +14,8 @@ import {
   grainOpacity,
   extractLogoColors,
   isLight,
+  turnOf,
+  backgroundReach,
 } from './backgrounds';
 import './studioFonts';
 import { buildFamilies, deleteFontFiles, loadStoredFontFiles, readFontMeta, registerFont, storeFontFile } from './userFonts';
@@ -605,7 +607,9 @@ const DEFAULT_BG = {
   palette: { base: DEFAULT_PALETTE.base, a1: DEFAULT_PALETTE.a1, a2: DEFAULT_PALETTE.a2 },
   intensity: 1,
   seed: 1,
-  flip: false,
+  flip: false, // mirror left to right
+  flipY: false, // upside down
+  rotate: 0, // degrees, clockwise (owner 2026-12-07)
   grain: 0.4,
   grainCoarse: false,
   grainOnTop: false,
@@ -5949,16 +5953,8 @@ export default function CoverStudio({
     const a = openArea();
     const ox = (a.x0 + a.x1) / 2 - W / 2;
     const oy = (a.y0 + a.y1) / 2 - H / 2;
-    const b = bgRef.current;
-    let dw = W;
-    let dh = H;
-    if (b.kind === 'image' && b.image) {
-      const iw = b.image.naturalWidth || b.image.width;
-      const ih = b.image.naturalHeight || b.image.height;
-      const sc = Math.max(W / iw, H / ih);
-      dw = iw * sc;
-      dh = ih * sc;
-    }
+    // how far the picture reaches, as it is turned
+    const { w: dw, h: dh } = backgroundReach(bgRef.current, W, H);
     const zoom = Math.ceil(Math.max((W + 2 * Math.abs(ox)) / dw, (H + 2 * Math.abs(oy)) / dh) * 100) / 100;
     setBg({ zoom, shiftX: ox / W, shiftY: oy / H });
     setBgNote(ox === 0 && oy === 0 ? 'No side panel found, so the background is centred on the whole cover.' : '');
@@ -6566,6 +6562,29 @@ export default function CoverStudio({
             </Ghost>
             {bgNote && <Hint>{bgNote}</Hint>}
 
+            <FieldLabel>Flip and turn</FieldLabel>
+            <Seg>
+              <SegBtn $on={!!bg.flip} onClick={() => setBg((p) => ({ flip: !p.flip }))}>Flip left to right</SegBtn>
+              <SegBtn $on={!!bg.flipY} onClick={() => setBg((p) => ({ flipY: !p.flipY }))}>Flip upside down</SegBtn>
+            </Seg>
+            <Row>
+              <Ghost onClick={() => setBg((p) => ({ rotate: turnOf({ rotate: Math.round(((p.rotate || 0) - 90) / 90) * 90 }) }))}>Turn left 90°</Ghost>
+              <Ghost onClick={() => setBg((p) => ({ rotate: turnOf({ rotate: Math.round(((p.rotate || 0) + 90) / 90) * 90 }) }))}>Turn right 90°</Ghost>
+            </Row>
+            <Slider
+              label="Turn"
+              min={-180}
+              max={180}
+              step={0.5}
+              value={turnOf(bg)}
+              fmt={(v) => (v === 0 ? 'Straight' : Math.abs(v) === 180 ? 'Half a turn' : `${Math.abs(v)}° ${v < 0 ? 'left' : 'right'}`)}
+              onChange={(v) => setBg({ rotate: v })}
+            />
+            <Hint>A turned background is enlarged just enough to keep the whole cover filled.</Hint>
+            <Ghost onClick={() => setBg({ flip: false, flipY: false, rotate: 0 })} disabled={!bg.flip && !bg.flipY && !turnOf(bg)}>
+              Straighten (no flip, no turn)
+            </Ghost>
+
             <FieldLabel>Finish</FieldLabel>
             {bg.kind === 'template' && (
               <Slider label="Intensity" min={0.2} max={1.5} step={0.05} value={bg.intensity} onChange={(v) => setBg({ intensity: v })} />
@@ -6588,12 +6607,6 @@ export default function CoverStudio({
             {bg.kind === 'template' && (
               <Row>
                 <Ghost onClick={() => setBg((p) => ({ seed: (p.seed % 97) + 1 }))}>Shuffle layout</Ghost>
-                <Ghost onClick={() => setBg((p) => ({ flip: !p.flip }))}>Flip</Ghost>
-              </Row>
-            )}
-            {bg.kind === 'image' && (
-              <Row>
-                <Ghost onClick={() => setBg((p) => ({ flip: !p.flip }))}>Flip</Ghost>
               </Row>
             )}
           </PanelBody>

@@ -683,6 +683,31 @@ export function drawCenterVignette(ctx, w, h, amount) {
   ctx.restore();
 }
 
+// ---------- flip and turn ----------
+// The background's turn in degrees, -180 to 180 (0 when not set).
+export function turnOf(spec) {
+  const d = Number(spec && spec.rotate) || 0;
+  const r = ((((d + 180) % 360) + 360) % 360) - 180;
+  return Math.abs(r) < 0.01 ? 0 : r;
+}
+
+// How far the background reaches across and down at Size 100% (cover
+// pixels, before Size and position). A turn that is not a whole quarter is
+// counted as just the cover, which is what the enlarged picture is sure to
+// fill. Used to work out how much Size a shift needs.
+export function backgroundReach(spec, DW, DH) {
+  const deg = turnOf(spec);
+  if (!(spec && spec.kind === 'image' && spec.image)) return { w: DW, h: DH };
+  if (deg % 90 !== 0) return { w: DW, h: DH };
+  const side = Math.abs(deg) === 90;
+  const iw = spec.image.naturalWidth || spec.image.width;
+  const ih = spec.image.naturalHeight || spec.image.height;
+  const pw = side ? ih : iw; // the picture as it stands on the cover
+  const ph = side ? iw : ih;
+  const sc = Math.max(DW / pw, DH / ph);
+  return { w: pw * sc, h: ph * sc };
+}
+
 // ---------- full background render ----------
 // spec = {
 //   kind: 'template' | 'image',
@@ -690,6 +715,8 @@ export function drawCenterVignette(ctx, w, h, amount) {
 //   image (HTMLImageElement|canvas), dim (0..1), tint,
 //   adjust (colour edits of the image, see imageAdjust.js),
 //   zoom (1 = fills the cover), shiftX / shiftY (share of width / height),
+//   flip (mirror left to right), flipY (upside down), rotate (degrees,
+//   clockwise; the picture is enlarged just enough to keep the cover filled),
 //   grain (0..1), grainCoarse, vignette (0..1), centerVignette (0..1)
 // }
 export function renderBackground(canvas, spec, opts = {}) {
@@ -714,7 +741,13 @@ export function renderBackground(canvas, spec, opts = {}) {
   const z = Math.min(4, Math.max(0.2, Number(spec.zoom) || 1));
   const ox = (Number(spec.shiftX) || 0) * DW;
   const oy = (Number(spec.shiftY) || 0) * DH;
-  const placed = z !== 1 || ox !== 0 || oy !== 0;
+  // Flip and turn (owner 2026-12-07). The picture is mirrored in its own
+  // frame and then turned about the middle of the cover; turned, it is
+  // enlarged by `cover` so it still reaches every corner at Size 100%.
+  const deg = turnOf(spec);
+  const rad = (deg * Math.PI) / 180;
+  const turned = deg !== 0;
+  const placed = z !== 1 || ox !== 0 || oy !== 0 || turned;
   if (placed) {
     ctx.fillStyle = (spec.palette || DEFAULT_PALETTE).base || '#000000';
     ctx.fillRect(0, 0, DW, DH);
@@ -728,9 +761,14 @@ export function renderBackground(canvas, spec, opts = {}) {
       ctx.clip();
     }
   }
-  if (spec.flip) {
-    ctx.translate(DW, 0);
-    ctx.scale(-1, 1);
+  // the half-size of the cover as seen from the turned picture
+  const ax = (DW / 2) * Math.abs(Math.cos(rad)) + (DH / 2) * Math.abs(Math.sin(rad));
+  const ay = (DW / 2) * Math.abs(Math.sin(rad)) + (DH / 2) * Math.abs(Math.cos(rad));
+  if (turned || spec.flip || spec.flipY) {
+    ctx.translate(DW / 2, DH / 2);
+    if (turned) ctx.rotate(rad);
+    ctx.scale(spec.flip ? -1 : 1, spec.flipY ? -1 : 1);
+    ctx.translate(-DW / 2, -DH / 2);
   }
 
   if (spec.kind === 'image' && spec.image) {
@@ -739,7 +777,9 @@ export function renderBackground(canvas, spec, opts = {}) {
     const img = adjustedPicture(spec.image, spec.adjust);
     const iw = img.naturalWidth || img.width;
     const ih = img.naturalHeight || img.height;
-    const scale = Math.max(DW / iw, DH / ih);
+    // large enough to cover the cover however it is turned (at no turn this
+    // is the plain "fill the cover")
+    const scale = Math.max((2 * ax) / iw, (2 * ay) / ih);
     const dw = iw * scale;
     const dh = ih * scale;
     ctx.imageSmoothingQuality = 'high';
@@ -752,7 +792,14 @@ export function renderBackground(canvas, spec, opts = {}) {
     const tpl = getTemplate(spec.templateId);
     const p = spec.palette || DEFAULT_PALETTE;
     const k = spec.intensity == null ? 1 : spec.intensity;
-    tpl.draw(ctx, DW, DH, p, k, rng(spec.seed || 1), s * z);
+    // a turned template is drawn larger about the middle so it still fills the cover
+    const cover = turned ? Math.max((2 * ax) / DW, (2 * ay) / DH) : 1;
+    if (cover !== 1) {
+      ctx.translate(DW / 2, DH / 2);
+      ctx.scale(cover, cover);
+      ctx.translate(-DW / 2, -DH / 2);
+    }
+    tpl.draw(ctx, DW, DH, p, k, rng(spec.seed || 1), s * z * cover);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
   }
