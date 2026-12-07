@@ -1137,6 +1137,8 @@ export default function CoverStudio({
   const server = useMemo(() => makeStudioServer(apiBase, async () => (currentUser ? currentUser.getIdToken() : null)), [apiBase, currentUser]);
   const [isOwner, setIsOwner] = useState(false); // the owner account manages the shared backgrounds
   const [sharedBackdrops, setSharedBackdrops] = useState([]);
+  const [sharedReady, setSharedReady] = useState(false); // the shared list has been asked for (answered or failed)
+  const [lostBackdrops, setLostBackdrops] = useState([]); // recent backdrops whose file did not load
   const [sharedRemove, setSharedRemove] = useState(''); // id of the shared background whose Remove was pressed once
   const [recentDelete, setRecentDelete] = useState(''); // address of the recent backdrop whose Delete was pressed once
   const dropKeyRef = useRef('');
@@ -5204,9 +5206,13 @@ export default function CoverStudio({
     <RecentGrid>
       {recentBackdrops.map((u) => (
         <SharedTile key={u}>
-          <RecentTile onClick={() => applyImageUrl(u, 'AI backdrop')}>
+          <RecentTile onClick={() => applyRecent(u)}>
             <Thumb $ratio={50}>
-              <img src={u} alt="" loading="lazy" onError={() => forgetBackdrop(u)} />
+              {/* the same address and the same CORS load as the cover uses, so a
+                  tile shows only while its backdrop can really be loaded (a
+                  plain <img> was answered from Safari's cache long after the
+                  file was deleted) */}
+              <img src={corsUrl(u)} crossOrigin="anonymous" alt="" loading="lazy" onError={() => lostBackdrop(u)} />
             </Thumb>
           </RecentTile>
           {recentDelete === u ? (
@@ -5228,6 +5234,76 @@ export default function CoverStudio({
       ))}
     </RecentGrid>
   );
+
+  // Recent backdrops point at the generated file, and the server deletes
+  // generated files after 7 days (owner 2026-12-07: "Could not load that
+  // image" on some of them). A backdrop the owner generated also has a copy in
+  // the shared backgrounds that is never deleted (`was` says what it was
+  // copied from): a lost tile switches to that copy, in the same place. One
+  // with no copy is taken off the list.
+  const copyOfBackdrop = (u, list = sharedBackdrops) => {
+    const clean = (() => {
+      try {
+        return decodeURIComponent(String(u).split('?')[0]);
+      } catch (e) {
+        return String(u).split('?')[0];
+      }
+    })();
+    return (
+      list.find((b) => b.url === clean) ||
+      list.find((b) => {
+        const was = b.was || '';
+        if (!was || was.startsWith('service:')) return false;
+        if (was.startsWith('temp:')) return clean.endsWith(`/temp/controlnet-images/${was.slice(5)}`);
+        return clean.endsWith(`/cover-images/${was}`);
+      }) ||
+      null
+    );
+  };
+  const swapBackdrop = (u, to) => {
+    setRecentBackdrops((prev) => {
+      const next = prev.map((x) => (x === u ? to : x)).filter((x, i, all) => all.indexOf(x) === i);
+      try {
+        localStorage.setItem('cg_studio_backdrops', JSON.stringify(next));
+      } catch (e) {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  };
+  const lostBackdrop = (u) => setLostBackdrops((prev) => (prev.includes(u) ? prev : [...prev, u]));
+  useEffect(() => {
+    if (!lostBackdrops.length) return;
+    const waiting = [];
+    lostBackdrops.forEach((u) => {
+      const copy = copyOfBackdrop(u);
+      if (copy && copy.url !== u) swapBackdrop(u, copy.url);
+      else if (sharedReady) forgetBackdrop(u);
+      else waiting.push(u); // the shared list has not answered yet
+    });
+    if (waiting.length !== lostBackdrops.length) setLostBackdrops(waiting);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lostBackdrops, sharedBackdrops, sharedReady]);
+
+  // A click on a recent tile. If its file is gone, the kept copy is used
+  // instead; with no copy, the tile goes and the reason is given.
+  const applyRecent = async (u) => {
+    try {
+      const img = await loadImage(corsUrl(u));
+      setBg({ kind: 'image', image: img, imageLabel: 'AI backdrop', dim: 0, contrast: 0, adjust: null });
+      return;
+    } catch (e) {
+      // gone: below
+    }
+    const copy = copyOfBackdrop(u);
+    if (copy && copy.url !== u) {
+      swapBackdrop(u, copy.url);
+      await applyImageUrl(copy.url, 'AI backdrop');
+      return;
+    }
+    forgetBackdrop(u);
+    toast.error('That backdrop is no longer stored (generated backdrops are kept for 7 days), so it was taken off Recent backdrops.');
+  };
 
   // A click anywhere but on "Yes, delete" puts the tile back to Delete
   // (Safari does not focus a clicked button, so a blur would never come).
@@ -5775,7 +5851,10 @@ export default function CoverStudio({
       .then((list) => {
         if (!off) setSharedBackdrops(list);
       })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        if (!off) setSharedReady(true);
+      });
     if (currentUser) {
       server
         .me()
@@ -5805,7 +5884,8 @@ export default function CoverStudio({
     } catch (e) {
       done = [];
     }
-    const todo = recentBackdrops.filter((u) => !done.includes(u));
+    // (a tile that switched to its kept copy is one already)
+    const todo = recentBackdrops.filter((u) => !done.includes(u) && !u.includes('/studio/shared/'));
     if (!todo.length) return;
     (async () => {
       for (const url of [...todo].reverse()) {
