@@ -1176,7 +1176,6 @@ export default function CoverStudio({
   const [buildingList, setBuildingList] = useState(null); // { groups, buildings, price, dayLimit }
   const [cutouts, setCutouts] = useState([]);
   const [buildingPick, setBuildingPick] = useState('');
-  const [buildingQuery, setBuildingQuery] = useState('');
   const [buildingNote, setBuildingNote] = useState('');
   const [buildingBusy, setBuildingBusy] = useState(''); // what the server is doing, while it makes one
   const [cutoutRemove, setCutoutRemove] = useState('');
@@ -5433,16 +5432,6 @@ export default function CoverStudio({
     return buildingList.buildings.filter((b) => b.keywords.some((k) => words.includes(` ${k.toLowerCase()} `)));
   };
 
-  const buildingMatches = (b, q) => {
-    if (!q) return true;
-    const hay = `${b.name} ${b.place} ${b.group} ${b.keywords.join(' ')}`.toLowerCase();
-    return q
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean)
-      .every((w) => hay.includes(w));
-  };
-
   const addCutout = async (cut) => {
     if (addingCutout) return;
     setAddingCutout(cut.id);
@@ -6922,7 +6911,7 @@ export default function CoverStudio({
         {leftTab === 'buildings' && (
           <PanelBody>
             <Hint>
-              Pick a building, then generate it: it is drawn from a real photo of that building, in the style you pick below, and cut out so it sits on the cover on its own. Every cut-out is kept under Cut-outs for everyone, so look there first.
+              Pick a building and a style, then generate it: the building is drawn true to the real one, in that style, and cut out so it sits on the cover on its own. Every cut-out is kept under Cut-outs for everyone, so look there first.
             </Hint>
             {!buildingList && <Hint>Loading the buildings...</Hint>}
             {buildingList && (
@@ -6940,75 +6929,77 @@ export default function CoverStudio({
                   </>
                 )}
                 <FieldLabel>Building</FieldLabel>
-                <Input placeholder="Search a building, a city or a word from the article" value={buildingQuery} onChange={(e) => setBuildingQuery(e.target.value)} />
-                <BuildingScroll>
+                <Select value={buildingPick} onChange={(e) => setBuildingPick(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">Pick a building</option>
                   {buildingList.groups.map((g) => {
-                    const inGroup = buildingList.buildings.filter((b) => b.group === g && buildingMatches(b, buildingQuery));
+                    const inGroup = buildingList.buildings.filter((b) => b.group === g);
                     if (!inGroup.length) return null;
                     return (
-                      <React.Fragment key={g}>
-                        <FieldLabel>{g}</FieldLabel>
-                        <BuildingGrid>
-                          {inGroup.map((b) => (
-                            <BuildingTile key={b.id} type="button" $on={buildingPick === b.id} onClick={() => setBuildingPick(b.id)} title={`${b.name}, ${b.place}`}>
-                              <BuildingPhoto>
-                                <img src={b.ref.thumb} alt="" loading="lazy" />
-                              </BuildingPhoto>
-                              <span>{b.name}</span>
-                            </BuildingTile>
-                          ))}
-                        </BuildingGrid>
-                      </React.Fragment>
+                      <optgroup key={g} label={g}>
+                        {inGroup.map((b) => (
+                          <option key={b.id} value={b.id} disabled={!b.ready}>
+                            {b.name}
+                            {b.ready ? '' : ' (being prepared)'}
+                          </option>
+                        ))}
+                      </optgroup>
                     );
                   })}
-                  {!buildingList.buildings.some((b) => buildingMatches(b, buildingQuery)) && <Hint>No building matches that.</Hint>}
-                </BuildingScroll>
-                {(() => {
-                  const b = buildingList.buildings.find((x) => x.id === buildingPick);
-                  if (!b) return null;
-                  return (
-                    <PickedBuilding>
-                      <img src={b.ref.thumb} alt="" />
-                      <b>{b.name}</b>
-                      <small>{b.place}</small>
-                      <small>
-                        The generator copies the architecture from this photo. Photo:{' '}
-                        <a href={b.ref.page} target="_blank" rel="noopener noreferrer">
-                          {b.ref.author || 'Wikimedia Commons'}, {b.ref.license}
-                        </a>
-                        , Wikimedia Commons.
-                      </small>
-                    </PickedBuilding>
-                  );
-                })()}
-                <FieldLabel>Style (the same list as AI backdrops)</FieldLabel>
-                <Select value={aiStyle} onChange={(e) => setAiStyle(e.target.value)} style={{ width: '100%' }}>
-                  <option value="">Pick a style</option>
-                  {backdropStyles.length > 0 && (
-                    <optgroup label="Black backdrops">
-                      {backdropStyles.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {st.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  <optgroup label="Cover generator styles">
-                    {visibleStyles.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        {st.name}
-                      </option>
-                    ))}
-                  </optgroup>
                 </Select>
-                {pickedStyle && (
-                  <StylePreview style={{ marginTop: 8 }}>
-                    <Thumb $ratio={56.25}>
-                      <img src={pickedStyle.sampleImageUrl} alt="" />
-                    </Thumb>
-                    <small>Only the look is taken from this style: its technique, material, light and colour. The building stays as it really is.</small>
-                  </StylePreview>
+                <FieldLabel>Style</FieldLabel>
+                {backdropStyles.length > 0 && (
+                  <>
+                    <Muted style={{ margin: '0 0 6px' }}>Black backdrops</Muted>
+                    <StyleGrid $auto>
+                      {backdropStyles.map((st) => (
+                        <StyleTile
+                          key={st.id}
+                          role="button"
+                          tabIndex={0}
+                          $on={aiStyle === st.id}
+                          onClick={() => setAiStyle(st.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setAiStyle(st.id);
+                            }
+                          }}
+                          title={st.description}
+                        >
+                          <Thumb $ratio={56.25}>
+                            <img src={st.sampleImageUrl} alt="" loading="lazy" />
+                          </Thumb>
+                          <span>{st.name}</span>
+                        </StyleTile>
+                      ))}
+                    </StyleGrid>
+                    <Muted style={{ margin: '10px 0 6px' }}>Cover generator styles</Muted>
+                  </>
                 )}
+                <StyleGrid>
+                  {visibleStyles.map((st) => (
+                    <StyleTile
+                      key={st.id}
+                      role="button"
+                      tabIndex={0}
+                      $on={aiStyle === st.id}
+                      onClick={() => setAiStyle(st.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setAiStyle(st.id);
+                        }
+                      }}
+                      title={st.description}
+                    >
+                      <Thumb $ratio={56.25}>
+                        <img src={st.sampleImageUrl} alt="" loading="lazy" />
+                      </Thumb>
+                      <span>{st.name}</span>
+                    </StyleTile>
+                  ))}
+                </StyleGrid>
+                <Muted style={{ marginTop: 6 }}>Only the look is taken from the style: its technique, material, light and colour. The building stays as it really is, on its own.</Muted>
                 <Check>
                   <input type="checkbox" checked={aiUseColors} onChange={(e) => setAiUseColors(e.target.checked)} />
                   Use my colours instead of the style defaults
@@ -9288,7 +9279,7 @@ const StyleGrid = styled.div`
   grid-auto-rows: max-content;
   align-content: start;
   gap: 0.55rem;
-  height: 430px;
+  height: ${(p) => (p.$auto ? 'auto' : '430px')}; /* $auto: a short group sized to its tiles */
   overflow-y: auto;
   padding-right: 4px;
 `;
@@ -10778,21 +10769,6 @@ const Swatch = styled.button`
 `;
 
 // Building cut-outs tab
-const BuildingScroll = styled.div`
-  max-height: 46vh;
-  overflow-y: auto;
-  padding-right: 2px;
-  margin-top: 0.4rem;
-`;
-
-const BuildingGrid = styled.div`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-auto-rows: max-content;
-  align-content: start;
-  gap: 0.45rem;
-`;
-
 const BuildingTile = styled.button`
   background: #0a0a0a;
   border: 1px solid ${(p) => (p.$on ? '#00d4ff' : '#222222')};
@@ -10817,48 +10793,6 @@ const BuildingTile = styled.button`
   &:disabled {
     opacity: 0.6;
     cursor: wait;
-  }
-`;
-
-const BuildingPhoto = styled.div`
-  position: relative;
-  width: 100%;
-  padding-top: 62%;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #1a1d23;
-
-  img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-`;
-
-const PickedBuilding = styled.div`
-  margin-top: 0.6rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-
-  img {
-    width: 100%;
-    border-radius: 8px;
-    display: block;
-  }
-  b {
-    color: #ffffff;
-    font-size: 0.85rem;
-  }
-  small {
-    color: #8b949e;
-    font-size: 0.7rem;
-    line-height: 1.35;
-  }
-  a {
-    color: #8b949e;
   }
 `;
 
