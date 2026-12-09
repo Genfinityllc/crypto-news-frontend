@@ -1262,6 +1262,7 @@ export default function CoverStudio({
       scaleY: o.scaleY,
       angle: o.angle,
       opacity: o.opacity,
+      flipX: !!o.flipX, // buildings can be flipped (Edit, Flip)
       shadowOn: !!o.shadow,
       shadowSet: shadowOf(o),
     };
@@ -1269,7 +1270,10 @@ export default function CoverStudio({
     // relative to the selection. History must store where it really is on the
     // cover, or Undo puts it somewhere else.
     if (o.group) {
-      const d = util.qrDecompose(o.calcTransformMatrix());
+      // the flip is kept as flipX, so take it out of the matrix first (else
+      // it would come back as a negative scale and turn the item upside down)
+      const m = o.flipX ? util.multiplyTransformMatrices(o.calcTransformMatrix(), [-1, 0, 0, 1, 0, 0]) : o.calcTransformMatrix();
+      const d = util.qrDecompose(m);
       Object.assign(p, { left: d.translateX, top: d.translateY, scaleX: d.scaleX, scaleY: d.scaleY, angle: d.angle });
     }
     if (o.studio && o.studio.kind === 'text') {
@@ -7956,6 +7960,15 @@ export default function CoverStudio({
                         fmt={(v) => `${Math.round(v)}px wide`}
                       />
                     </InsCell>
+                    {sel.studio.building && (
+                      <InsCell>
+                        <FieldLabel>Flip</FieldLabel>
+                        <Seg>
+                          <SegBtn $on={!sel.flipX} onClick={() => change({ flipX: false })}>As generated</SegBtn>
+                          <SegBtn $on={!!sel.flipX} onClick={() => change({ flipX: true })}>Flipped left to right</SegBtn>
+                        </Seg>
+                      </InsCell>
+                    )}
                     {isInterview && !sel.studio.seal && (
                       <InsCell>
                         <FieldLabel>Label under the logo</FieldLabel>
