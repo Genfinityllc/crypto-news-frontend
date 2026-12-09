@@ -151,10 +151,10 @@ const corsUrl = (url) => (/^(data|blob):/.test(url) ? url : `${url}${url.include
 
 // Downscale huge logo files and trim their transparent margins, so the
 // selection box hugs the visible mark and centring/snapping is true.
-function prepareLogo(img) {
+function prepareLogo(img, max = 1400) {
   const iw = img.naturalWidth || img.width;
   const ih = img.naturalHeight || img.height;
-  const s = Math.min(1, 1400 / Math.max(iw, ih));
+  const s = Math.min(1, max / Math.max(iw, ih));
   const w = Math.max(1, Math.round(iw * s));
   const h = Math.max(1, Math.round(ih * s));
   const c = document.createElement('canvas');
@@ -1170,6 +1170,17 @@ export default function CoverStudio({
   const [logoQuery, setLogoQuery] = useState('');
   const [addingLogo, setAddingLogo] = useState('');
   const [aiStyle, setAiStyle] = useState('');
+  // Building cut-outs (owner 2026-12-09): real buildings drawn in the AI
+  // backdrop style and cut out. The list and the shared cut-outs come from the
+  // server (routes/studio.js); aiStyle above is the style they are drawn in.
+  const [buildingList, setBuildingList] = useState(null); // { groups, buildings, price, dayLimit }
+  const [cutouts, setCutouts] = useState([]);
+  const [buildingPick, setBuildingPick] = useState('');
+  const [buildingQuery, setBuildingQuery] = useState('');
+  const [buildingNote, setBuildingNote] = useState('');
+  const [buildingBusy, setBuildingBusy] = useState(''); // what the server is doing, while it makes one
+  const [cutoutRemove, setCutoutRemove] = useState('');
+  const [addingCutout, setAddingCutout] = useState('');
   const [aiSpace, setAiSpace] = useState('center');
   const [aiUseColors, setAiUseColors] = useState(true); // owner 2026-11-16: on unless they untick it
   // Keywords or a short description for the backdrop (owner 2026-12-01: "use
@@ -1966,7 +1977,7 @@ export default function CoverStudio({
     (img, meta) => {
       const c = fabricRef.current;
       if (!c) return;
-      if (isInterview && !meta.seal) {
+      if (isInterview && !meta.seal && !meta.building) {
         // a selected placeholder is filled instead of adding another logo
         const picked = c.getActiveObjects();
         const target = picked.length === 1 ? picked[0] : null;
@@ -1977,14 +1988,17 @@ export default function CoverStudio({
       }
       // an SVG arrives already drawn and trimmed, with its vector to keep it sharp
       const isSeal = !!meta.seal;
+      // a building cut-out: kept large and as it came (its soft edges are the cut)
+      const building = meta.building || null;
       // a logo from the library is made fully solid (solidLogo.js): some of the
       // library's files let the background show through their colours
-      const solid = !isSeal && !!meta.symbol && !meta.vector;
-      const source = meta.vector ? img : solid ? solidCanvas(prepareLogo(img)) : prepareLogo(img);
-      const existing = c.getObjects().filter((o) => o.studio && o.studio.kind === 'logo' && !o.studio.seal && !o.studio.graphic).length;
+      const solid = !isSeal && !building && !!meta.symbol && !meta.vector;
+      const source = meta.vector ? img : solid ? solidCanvas(prepareLogo(img)) : prepareLogo(img, building ? 2400 : 1400);
+      const existing = c.getObjects().filter((o) => o.studio && o.studio.kind === 'logo' && !o.studio.seal && !o.studio.graphic && !o.studio.building).length;
       const studio = {
         kind: 'logo',
         seal: isSeal,
+        building: building || undefined,
         symbol: isSeal ? '' : meta.symbol || '',
         name: meta.name || meta.symbol || 'Logo',
         // a seal starts as a faded one-colour emblem; a logo starts as itself
@@ -2008,7 +2022,13 @@ export default function CoverStudio({
       o.setControlsVisibility({ ml: false, mr: false, mt: false, mb: false });
       styleObject(o);
       c.add(o);
-      if (isSeal) {
+      if (building) {
+        // large, behind the logos and text, left out of the auto layouts
+        const sc = Math.min(1500 / o.width, 760 / o.height);
+        o.set({ scaleX: sc, scaleY: sc });
+        o.setCoords();
+        c.sendObjectToBack(o);
+      } else if (isSeal) {
         // large, behind the logos and text, and left out of the auto layouts
         const sc = 760 / o.height;
         o.set({ scaleX: sc, scaleY: sc });
@@ -2127,7 +2147,7 @@ export default function CoverStudio({
       // exactly as it is (owner 2026-11-19: the centred layout used to shrink
       // the logo to make room; only adding another logo should resize logos).
       // Under the logo means under whatever is already stacked there.
-      const logos = c.getObjects().filter((x) => x.studio && x.studio.kind === 'logo' && !x.studio.seal && !x.studio.graphic && x.visible !== false);
+      const logos = c.getObjects().filter((x) => x.studio && x.studio.kind === 'logo' && !x.studio.seal && !x.studio.graphic && !x.studio.building && x.visible !== false);
       if (logos.length && (!autoLayoutRef.current.on || autoLayoutRef.current.id === 'center')) {
         const boxes = logos.map((x) => x.getBoundingRect());
         const left = Math.min(...boxes.map((b) => b.left));
@@ -4151,7 +4171,7 @@ export default function CoverStudio({
   const solidifyLogo = () => {
     const c = fabricRef.current;
     const o = active1();
-    if (!c || !o || !o.studio || o.studio.kind !== 'logo' || o.studio.graphic || o.studio.seal) return;
+    if (!c || !o || !o.studio || o.studio.kind !== 'logo' || o.studio.graphic || o.studio.seal || o.studio.building) return;
     const st = o.studio;
     const solid = solidCanvas(st.source);
     if (solid === st.source) {
@@ -5015,7 +5035,7 @@ export default function CoverStudio({
     if (!c) return;
     if (!auto) autoLayoutRef.current = { on: true, id };
     const objs = c.getObjects();
-    const logos = objs.filter((o) => o.studio && o.studio.kind === 'logo' && !o.studio.seal && !o.studio.graphic);
+    const logos = objs.filter((o) => o.studio && o.studio.kind === 'logo' && !o.studio.seal && !o.studio.graphic && !o.studio.building);
     const byRole = (r) => objs.find((o) => o.studio && o.studio.role === r);
     const texts = [byRole('label'), byRole('headline'), byRole('subhead')].filter(Boolean);
     if (!logos.length && !texts.length) {
@@ -5374,6 +5394,126 @@ export default function CoverStudio({
       toast.error(`Backdrop failed: ${e.message}`);
     } finally {
       setAiBusy(false);
+    }
+  };
+
+  // ---------- building cut-outs ----------
+  // Owner 2026-12-09: real government and central-bank buildings, drawn in the
+  // style picked for AI backdrops and cut out, to sit on the cover as their own
+  // piece. Each building has its own reference photo (Wikimedia Commons), so
+  // the architecture stays right. Every cut-out is kept on the server and
+  // listed for everyone, so a building in a style is only paid for once.
+  const studioApi = `${apiBase}/api/cover-generator/studio`;
+  const loadBuildings = useCallback(async () => {
+    try {
+      const [list, made] = await Promise.all([
+        fetch(`${studioApi}/buildings`).then((r) => r.json()),
+        fetch(`${studioApi}/cutouts`).then((r) => r.json()),
+      ]);
+      if (list && list.success) setBuildingList(list);
+      if (made && made.success) setCutouts(made.cutouts || []);
+    } catch (e) {
+      toast.error('The building list did not load. Try again in a moment.');
+    }
+  }, [studioApi]);
+  useEffect(() => {
+    if (leftTab === 'buildings' && !buildingList) loadBuildings();
+  }, [leftTab, buildingList, loadBuildings]);
+
+  // Buildings the cover's headline names (by their keywords).
+  const buildingsInHeadline = () => {
+    if (!buildingList) return [];
+    let words = '';
+    try {
+      words = ` ${headlineText().toLowerCase().replace(/[^a-z0-9à-ÿ'\s-]/g, ' ')} `;
+    } catch (e) {
+      return [];
+    }
+    if (!words.trim()) return [];
+    return buildingList.buildings.filter((b) => b.keywords.some((k) => words.includes(` ${k.toLowerCase()} `)));
+  };
+
+  const buildingMatches = (b, q) => {
+    if (!q) return true;
+    const hay = `${b.name} ${b.place} ${b.group} ${b.keywords.join(' ')}`.toLowerCase();
+    return q
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean)
+      .every((w) => hay.includes(w));
+  };
+
+  const addCutout = async (cut) => {
+    if (addingCutout) return;
+    setAddingCutout(cut.id);
+    try {
+      const img = await loadImage(corsUrl(cut.url));
+      addLogoFromImage(img, { symbol: '', name: cut.buildingName, building: { id: cut.building, cutout: cut.id, style: cut.style } });
+    } catch (e) {
+      toast.error('Could not load that cut-out.');
+    } finally {
+      setAddingCutout('');
+    }
+  };
+
+  const makeBuilding = async () => {
+    const b = buildingList && buildingList.buildings.find((x) => x.id === buildingPick);
+    if (!b) {
+      toast.warning('Pick a building first.');
+      return;
+    }
+    if (!aiStyle) {
+      toast.warning('Pick a style first.');
+      return;
+    }
+    setBuildingBusy('Starting');
+    try {
+      const pal = bgRef.current.palette;
+      const start = await fetch(`${studioApi}/cutouts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          building: b.id,
+          styleId: aiStyle,
+          note: buildingNote.trim(),
+          ...(aiUseColors ? { colors: { bgColor: pal.base, elementColor: pal.a1, accentLightColor: pal.a2, lightingColor: pal.a1 } } : {}),
+        }),
+      }).then((r) => r.json());
+      if (!start || !start.success || !start.jobId) throw new Error((start && start.error) || 'Could not start');
+      let result = null;
+      for (let i = 0; i < 200 && !result; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        let j = null;
+        try {
+          j = await fetch(`${apiBase}/api/cover-generator/job/${start.jobId}`).then((r) => r.json());
+        } catch (e) {
+          continue;
+        }
+        if (j && j.stepLabel) setBuildingBusy(j.stepLabel);
+        if (j && j.status === 'completed') result = j.result;
+        if (j && j.status === 'failed') throw new Error(j.error || 'It failed');
+      }
+      if (!result || !result.cutout) throw new Error('It took too long');
+      setCutouts((prev) => [result.cutout, ...prev.filter((x) => x.id !== result.cutout.id)]);
+      await addCutout(result.cutout);
+      toast.success(`${b.name} is on the cover. It is also kept under Cut-outs for next time.`);
+    } catch (e) {
+      toast.error(`Building cut-out failed: ${e.message}`);
+    } finally {
+      setBuildingBusy('');
+    }
+  };
+
+  const removeCutout = async (cut) => {
+    try {
+      const token = currentUser ? await currentUser.getIdToken() : '';
+      const r = await fetch(`${studioApi}/cutouts/${encodeURIComponent(cut.id)}`, { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : {} }).then((x) => x.json());
+      if (!r || !r.success) throw new Error((r && r.error) || 'failed');
+      setCutouts(r.cutouts || []);
+    } catch (e) {
+      toast.error(`Could not remove it: ${e.message}`);
+    } finally {
+      setCutoutRemove('');
     }
   };
 
@@ -6113,6 +6253,7 @@ export default function CoverStudio({
     if (k === 'photo') return o.studio.mask ? 'Mask' : 'Guest';
     if (k === 'shape') return o.studio.pattern ? 'Pattern' : 'Shape';
     if (o.studio && o.studio.graphic) return 'Graphic';
+    if (o.studio && o.studio.building) return 'Building';
     return o.studio && o.studio.seal ? 'Seal' : 'Logo';
   };
   const layerName = (o) => {
@@ -6174,6 +6315,7 @@ export default function CoverStudio({
                 ['elements', 'Elements'],
                 ['guests', 'Guests'],
                 ['logos', 'Logos'],
+                ['buildings', 'Buildings'],
                 ['text', 'Text'],
                 ['shapes', 'Shapes'],
                 ['patterns', 'Patterns'],
@@ -6184,6 +6326,7 @@ export default function CoverStudio({
                 ['background', 'Background'],
                 ['logos', 'Logos'],
                 ['seals', 'Seals'],
+                ['buildings', 'Buildings'],
                 ['text', 'Text'],
                 ['patterns', 'Patterns'],
                 ['layers', `Layers${objectCount ? ` (${objectCount})` : ''}`],
@@ -6773,6 +6916,146 @@ export default function CoverStudio({
                 <Ghost onClick={() => logoFileRef.current && logoFileRef.current.click()}>Use a logo file from my computer</Ghost>
                 <Hint>Files added here are used for this cover only. They are not saved to the logo library.</Hint>
             </>
+          </PanelBody>
+        )}
+
+        {leftTab === 'buildings' && (
+          <PanelBody>
+            <Hint>
+              Pick a building, then generate it: it is drawn from a real photo of that building, in the style you pick below, and cut out so it sits on the cover on its own. Every cut-out is kept under Cut-outs for everyone, so look there first.
+            </Hint>
+            {!buildingList && <Hint>Loading the buildings...</Hint>}
+            {buildingList && (
+              <>
+                {buildingsInHeadline().length > 0 && (
+                  <>
+                    <FieldLabel>Named in your headline</FieldLabel>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {buildingsInHeadline().map((b) => (
+                        <Ghost key={b.id} onClick={() => setBuildingPick(b.id)} style={buildingPick === b.id ? { borderColor: '#00d4ff', color: '#ffffff' } : undefined}>
+                          {b.name}
+                        </Ghost>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <FieldLabel>Building</FieldLabel>
+                <Input placeholder="Search a building, a city or a word from the article" value={buildingQuery} onChange={(e) => setBuildingQuery(e.target.value)} />
+                <BuildingScroll>
+                  {buildingList.groups.map((g) => {
+                    const inGroup = buildingList.buildings.filter((b) => b.group === g && buildingMatches(b, buildingQuery));
+                    if (!inGroup.length) return null;
+                    return (
+                      <React.Fragment key={g}>
+                        <FieldLabel>{g}</FieldLabel>
+                        <BuildingGrid>
+                          {inGroup.map((b) => (
+                            <BuildingTile key={b.id} type="button" $on={buildingPick === b.id} onClick={() => setBuildingPick(b.id)} title={`${b.name}, ${b.place}`}>
+                              <BuildingPhoto>
+                                <img src={b.ref.thumb} alt="" loading="lazy" />
+                              </BuildingPhoto>
+                              <span>{b.name}</span>
+                            </BuildingTile>
+                          ))}
+                        </BuildingGrid>
+                      </React.Fragment>
+                    );
+                  })}
+                  {!buildingList.buildings.some((b) => buildingMatches(b, buildingQuery)) && <Hint>No building matches that.</Hint>}
+                </BuildingScroll>
+                {(() => {
+                  const b = buildingList.buildings.find((x) => x.id === buildingPick);
+                  if (!b) return null;
+                  return (
+                    <PickedBuilding>
+                      <img src={b.ref.thumb} alt="" />
+                      <b>{b.name}</b>
+                      <small>{b.place}</small>
+                      <small>
+                        The generator copies the architecture from this photo. Photo:{' '}
+                        <a href={b.ref.page} target="_blank" rel="noopener noreferrer">
+                          {b.ref.author || 'Wikimedia Commons'}, {b.ref.license}
+                        </a>
+                        , Wikimedia Commons.
+                      </small>
+                    </PickedBuilding>
+                  );
+                })()}
+                <FieldLabel>Style (the same list as AI backdrops)</FieldLabel>
+                <Select value={aiStyle} onChange={(e) => setAiStyle(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">Pick a style</option>
+                  {backdropStyles.length > 0 && (
+                    <optgroup label="Black backdrops">
+                      {backdropStyles.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Cover generator styles">
+                    {visibleStyles.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </Select>
+                {pickedStyle && (
+                  <StylePreview style={{ marginTop: 8 }}>
+                    <Thumb $ratio={56.25}>
+                      <img src={pickedStyle.sampleImageUrl} alt="" />
+                    </Thumb>
+                    <small>Only the look is taken from this style: its technique, material, light and colour. The building stays as it really is.</small>
+                  </StylePreview>
+                )}
+                <Check>
+                  <input type="checkbox" checked={aiUseColors} onChange={(e) => setAiUseColors(e.target.checked)} />
+                  Use my colours instead of the style defaults
+                </Check>
+                <FieldLabel>Direction (optional)</FieldLabel>
+                <Input placeholder="For example: at dusk, lit from the left" value={buildingNote} maxLength={300} onChange={(e) => setBuildingNote(e.target.value)} />
+                <Primary disabled={!!buildingBusy || !buildingPick || !aiStyle} onClick={makeBuilding}>
+                  {buildingBusy ? `${buildingBusy}... (one to three minutes)` : 'Generate the cut-out'}
+                </Primary>
+                <Muted>
+                  Each one is a paid generation (about {Math.round((buildingList.price || 0.144) * 100)} cents: the picture and the cut). The server makes up to {buildingList.dayLimit} a day.
+                </Muted>
+                <FieldLabel>
+                  Cut-outs{buildingPick ? ' of this building' : ''} ({cutouts.filter((cut) => !buildingPick || cut.building === buildingPick).length})
+                </FieldLabel>
+                {buildingPick && cutouts.length > 0 && (
+                  <Ghost onClick={() => setBuildingPick('')} style={{ marginBottom: 6 }}>
+                    Show every building
+                  </Ghost>
+                )}
+                <CutoutGrid>
+                  {cutouts
+                    .filter((cut) => !buildingPick || cut.building === buildingPick)
+                    .map((cut) => (
+                      <SharedTile key={cut.id}>
+                        <BuildingTile type="button" onClick={() => addCutout(cut)} disabled={!!addingCutout} title={`${cut.buildingName} in ${cut.styleName}${cut.note ? ` (${cut.note})` : ''}`}>
+                          <CutoutThumb>
+                            <img src={cut.thumb} alt="" loading="lazy" />
+                          </CutoutThumb>
+                          <span>{addingCutout === cut.id ? 'Adding...' : `${cut.buildingName}, ${cut.styleName}`}</span>
+                        </BuildingTile>
+                        {isOwner &&
+                          (cutoutRemove === cut.id ? (
+                            <button type="button" className="danger" onClick={() => removeCutout(cut)}>
+                              Remove for everyone
+                            </button>
+                          ) : (
+                            <button type="button" onClick={() => setCutoutRemove(cut.id)}>
+                              Remove
+                            </button>
+                          ))}
+                      </SharedTile>
+                    ))}
+                </CutoutGrid>
+                {cutouts.filter((cut) => !buildingPick || cut.building === buildingPick).length === 0 && <Hint>None yet. Generate one above.</Hint>}
+              </>
+            )}
           </PanelBody>
         )}
 
@@ -8787,7 +9070,7 @@ const Tabs = styled.div`
 `;
 
 const Tab = styled.button`
-  flex: ${(p) => (p.$quarter ? '0 0 20%' : '1 1 auto')}; /* interview: ten tabs, five to a row */
+  flex: ${(p) => (p.$quarter ? '1 0 16.6%' : '1 1 auto')}; /* interview: eleven tabs, six then five to a row (the second row stretches) */
   min-width: 0;
   background: ${(p) => (p.$on ? '#161616' : 'transparent')};
   color: ${(p) => (p.$on ? '#e6edf3' : '#8b949e')};
@@ -8795,7 +9078,7 @@ const Tab = styled.button`
   border: none;
   border-bottom: 2px solid ${(p) => (p.$on ? '#00d4ff' : 'transparent')};
   padding: ${(p) => (p.$quarter ? '0.85rem 0' : '0.85rem 0.2rem')};
-  font-size: ${(p) => (p.$quarter ? '0.72rem' : '0.76rem')};
+  font-size: ${(p) => (p.$quarter ? '0.66rem' : '0.74rem')};
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -10491,5 +10774,118 @@ const Swatch = styled.button`
 
   &:hover {
     border-color: #00d4ff;
+  }
+`;
+
+// Building cut-outs tab
+const BuildingScroll = styled.div`
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 2px;
+  margin-top: 0.4rem;
+`;
+
+const BuildingGrid = styled.div`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 0.45rem;
+`;
+
+const BuildingTile = styled.button`
+  background: #0a0a0a;
+  border: 1px solid ${(p) => (p.$on ? '#00d4ff' : '#222222')};
+  border-radius: 9px;
+  padding: 0.35rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+
+  span {
+    color: #c9d1d9;
+    font-size: 0.68rem;
+    line-height: 1.25;
+  }
+  &:hover {
+    border-color: #00d4ff;
+  }
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+`;
+
+const BuildingPhoto = styled.div`
+  position: relative;
+  width: 100%;
+  padding-top: 62%;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #1a1d23;
+
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+`;
+
+const PickedBuilding = styled.div`
+  margin-top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+
+  img {
+    width: 100%;
+    border-radius: 8px;
+    display: block;
+  }
+  b {
+    color: #ffffff;
+    font-size: 0.85rem;
+  }
+  small {
+    color: #8b949e;
+    font-size: 0.7rem;
+    line-height: 1.35;
+  }
+  a {
+    color: #8b949e;
+  }
+`;
+
+const CutoutGrid = styled.div`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 0.45rem;
+`;
+
+const CutoutThumb = styled.div`
+  height: 96px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  background-color: #15181d;
+  background-image: linear-gradient(45deg, #1f232a 25%, transparent 25%), linear-gradient(-45deg, #1f232a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1f232a 75%), linear-gradient(-45deg, transparent 75%, #1f232a 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+
+  img {
+    max-width: 100%;
+    max-height: 84px;
+    object-fit: contain;
   }
 `;
