@@ -911,7 +911,7 @@ function applyTextBox(o) {
 // The interview studio's "Most used" logos, in the owner's order: Hedera,
 // HashPack, Solana, XDC, Canton. Where the library has both a full wordmark
 // and a mark, the wordmark comes first. Symbols are the logo library's own.
-const MOST_USED_LOGOS = ['HEDERA_FULL', 'HBAR', 'HASHPACK', 'HASHPACK_COLOR', 'HASHPACKMARK', 'SOLANA_FULL', 'SOL', 'XDC', 'CANTON', 'CANTONSIMPLE'];
+const MOST_USED_LOGOS = ['HEDERA_FULL', 'HBAR', 'HASHPACK', 'HASHPACK_COLOR', 'HASHPACKMARK', 'SOLANA_FULL', 'SOL', 'XDC', 'CANTON_FULL', 'CANTON', 'CANTONSIMPLE'];
 
 // Size of a guest's name, title and a logo's caption as a share of the photo's
 // (or logo's) width. These are the sizes the starting layouts show.
