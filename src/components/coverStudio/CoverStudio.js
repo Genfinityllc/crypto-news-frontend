@@ -6296,7 +6296,7 @@ export default function CoverStudio({
     <Wrap>
       {/* ------------------------------ left panel ------------------------------ */}
       <Panel>
-        <Tabs $wrap={isInterview}>
+        <Tabs $wrap>
           {(isInterview
             ? [
                 ['layouts', 'Layouts'],
@@ -9061,15 +9061,15 @@ const Tabs = styled.div`
 `;
 
 const Tab = styled.button`
-  flex: ${(p) => (p.$quarter ? '1 0 16.6%' : '1 1 auto')}; /* interview: eleven tabs, six then five to a row (the second row stretches) */
+  flex: ${(p) => (p.$quarter ? '1 0 16.6%' : '1 0 25%')}; /* interview: eleven tabs, six then five to a row; cover: eight tabs, four to a row */
   min-width: 0;
   background: ${(p) => (p.$on ? '#161616' : 'transparent')};
   color: ${(p) => (p.$on ? '#e6edf3' : '#8b949e')};
   opacity: ${(p) => (p.$dim && !p.$on ? 0.45 : 1)};
   border: none;
   border-bottom: 2px solid ${(p) => (p.$on ? '#00d4ff' : 'transparent')};
-  padding: ${(p) => (p.$quarter ? '0.85rem 0' : '0.85rem 0.2rem')};
-  font-size: ${(p) => (p.$quarter ? '0.66rem' : '0.74rem')};
+  padding: ${(p) => (p.$quarter ? '0.85rem 0' : '0.7rem 0.3rem')};
+  font-size: ${(p) => (p.$quarter ? '0.66rem' : '0.78rem')};
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
